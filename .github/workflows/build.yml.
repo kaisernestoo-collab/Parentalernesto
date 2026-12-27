@@ -1,0 +1,44 @@
+name: Build APK
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions: { contents: write }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      API_URL: ${{ vars.API_URL }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ekstrak ZIP
+        run: |
+          git config user.name "${{ github.actor }}"
+          git config user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
+          for z in *.zip; do
+            [ -f "$z" ] || continue
+            unzip -o "$z" -x ".github/*"
+            rm "$z"
+            git add -A && git commit -m "Ekstrak proyek" && git push
+          done
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Cek pengaturan
+        run: |
+          [[ "$API_URL" == https://* ]] || { echo "::error::Isi variable API_URL"; exit 1; }
+          [ ${#KEYSTORE_PASSWORD} -ge 16 ] || { echo "::error::Isi secret KEYSTORE_PASSWORD minimal 16 karakter"; exit 1; }
+      - name: Buat kunci tanda tangan
+        run: |
+          if [ ! -f ernesto.p12 ]; then
+            keytool -genkeypair -keystore ernesto.p12 -storetype pkcs12 -storepass:env KEYSTORE_PASSWORD -alias ernesto -keyalg RSA -keysize 3072 -validity 10000 -dname CN=Ernesto
+            git add ernesto.p12 && git commit -m "Tambah kunci" && git push
+          fi
+      - run: gradle assembleRelease
+      - name: Terbitkan APK
+        run: |
+          cp app/build/outputs/apk/parent/release/*.apk ERNESTO-PARENT.apk
+          cp app/build/outputs/apk/child/release/*.apk ERNESTO-CHILD.apk
+          gh release create "v$GITHUB_RUN_NUMBER" *.apk --title "ERNESTO v$GITHUB_RUN_NUMBER"
